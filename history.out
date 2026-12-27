@@ -1,0 +1,256 @@
+    1  trap 'history -w "$HISTFILE"' EXIT
+    2  install -d -m 0700 /root/mephi-session-originals
+    3  for lab_file in /etc/fstab /etc/login.defs /etc/pam.d/login /etc/security/pwquality.conf /etc/nginx/nginx.conf; do     if [[ -f $lab_file && ! -e /root/mephi-session-originals${lab_file} ]]; then         install -D -m 0600 "$lab_file" "/root/mephi-session-originals${lab_file}";     fi; done
+    4  hostnamectl set-hostname "$HOSTNAME_FQDN"
+    5  systemctl set-default multi-user.target
+    6  systemctl enable --now NetworkManager
+    7  LAB_IFACE=$(ip -4 route show default | awk 'NR == 1 {print $5}')
+    8  [[ -n $LAB_IFACE ]] || die 'No default IPv4 route.'
+    9  LAB_CONNECTION=$(nmcli -g GENERAL.CONNECTION device show "$LAB_IFACE")
+   10  [[ -n $LAB_CONNECTION && $LAB_CONNECTION != -- ]] || die 'No active NetworkManager connection.'
+   11  nmcli connection modify "$LAB_CONNECTION" connection.autoconnect yes ipv4.method auto     ipv4.addresses '' ipv4.gateway '' ipv4.dns '' ipv4.ignore-auto-dns no
+   12  nmcli connection up "$LAB_CONNECTION"
+   13  if ! ping -c 4 8.8.8.8; then     printf 'External ICMP did not receive replies; checking HTTPS connectivity.\n' >&2;     curl --fail --silent --show-error --head --connect-timeout 15 --max-time 30         https://redos.red-soft.ru/ > /root/mephi-network-https.out; fi
+   14  dnf upgrade -y
+   15  dnf install -y nginx libcap-ng-utils libcap libpcap acl parted     policycoreutils-python-utils dnf-plugins-core libpwquality sudo     python3 openssl firewalld
+   16  LAB_RPM_ARCH=$(rpm --eval '%{_arch}')
+   17  dnf download --arch="$LAB_RPM_ARCH" --destdir=/tmp tcpdump
+   18  mapfile -t LAB_RPMS < <(find /tmp -maxdepth 1 -type f -name "tcpdump-*.${LAB_RPM_ARCH}.rpm" -print)
+   19  [[ ${#LAB_RPMS[@]} -eq 1 ]] || die 'Expected exactly one tcpdump RPM in /tmp.'
+   20  rpm -Uvh --replacepkgs "${LAB_RPMS[0]}"
+   21  case "$DATA_DISK" in     *[0-9]) LAB_PARTITION=${DATA_DISK}p1 ;;     *) LAB_PARTITION=${DATA_DISK}1 ;; esac
+   22  LAB_EXISTING_WEB=$(blkid -L "$WEB_LABEL" 2>/dev/null || true)
+   23  [[ -z $LAB_EXISTING_WEB || $(readlink -f "$LAB_EXISTING_WEB") == "$LAB_PARTITION" ]]     || die 'MEPHI_WEB is already assigned to another filesystem.'
+   24  LAB_PARTS=$(lsblk -nr -o TYPE "$DATA_DISK" | grep -c '^part$' || true)
+   25  if [[ $LAB_PARTS -eq 0 ]]; then     [[ -z $(wipefs -n --noheadings "$DATA_DISK") ]] || die 'The data disk has existing signatures.';     parted -s "$DATA_DISK" mklabel gpt;     parted -s "$DATA_DISK" mkpart primary ext4 1MiB 100%;     partprobe "$DATA_DISK";     udevadm settle;     mkfs.ext4 -L "$WEB_LABEL" "$LAB_PARTITION"; else     [[ $LAB_PARTS -eq 1 ]] || die 'The data disk already has multiple partitions.';     [[ $(blkid -s TYPE -o value "$LAB_PARTITION") == ext4 ]] || die 'An existing partition is not ext4.';     [[ $(blkid -s LABEL -o value "$LAB_PARTITION") == "$WEB_LABEL" ]] || die 'An existing partition has another label.'; fi
+   26  install -d -m 0755 "$WEB_ROOT"
+   27  if grep -Eq '^[^#].*[[:space:]]/mephi-web[[:space:]]' /etc/fstab; then     grep -Eq '^LABEL=MEPHI_WEB[[:space:]]+/mephi-web[[:space:]]+ext4[[:space:]]' /etc/fstab         || die 'An incompatible /mephi-web entry already exists in fstab.'; else     printf 'LABEL=%s %s ext4 defaults 0 2\n' "$WEB_LABEL" "$WEB_ROOT" >> /etc/fstab; fi
+   28  systemctl daemon-reload
+   29  mountpoint -q "$WEB_ROOT" || mount "$WEB_ROOT"
+   30  blkid -s UUID -o value "$LAB_PARTITION" > /root/mephi-session-web.uuid
+   31  ensure_group() {     local lab_group=$1 lab_gid=$2;     if getent group "$lab_group" >/dev/null; then         [[ $(getent group "$lab_group" | cut -d: -f3) == "$lab_gid" ]] || die "Group $lab_group has another GID.";     else         ! getent group "$lab_gid" >/dev/null || die "GID $lab_gid is already in use.";         groupadd -g "$lab_gid" "$lab_group";     fi; }
+   32  ensure_group developers 5500
+   33  ensure_group curators 4444
+   34  for lab_n in 1 2 3; do     lab_user=user${lab_n};     lab_uid=$((5500 + lab_n));     if id "$lab_user" >/dev/null 2>&1; then         [[ $(id -u "$lab_user") == "$lab_uid" ]] || die "$lab_user has another UID.";         usermod -aG developers "$lab_user";     else         ! getent passwd "$lab_uid" >/dev/null || die "UID $lab_uid is already in use.";         useradd -m -u "$lab_uid" -g developers -s /bin/bash "$lab_user";     fi; done
+   35  for lab_user in curator1 curator2; do     if ! id "$lab_user" >/dev/null 2>&1; then         useradd -m -s /bin/bash "$lab_user";     fi;     usermod -aG curators "$lab_user"; done
+   36  install -d -m 0755 /data
+   37  install -d -m 2770 -o root -g developers "$PROJECT_DIR"
+   38  setfacl -m u::rwx,g::rwx,g:curators:r-x,m::rwx,o::--- "$PROJECT_DIR"
+   39  setfacl -d -m u::rwx,g::rwx,g:curators:r-x,m::rwx,o::--- "$PROJECT_DIR"
+   40  chgrp -R developers "$PROJECT_DIR"
+   41  setfacl -R -m u::rwX,g::rwX,g:curators:r-X,m::rwX,o::--- "$PROJECT_DIR"
+   42  find "$PROJECT_DIR" -type d -exec chmod g+s {} +
+   43  find "$PROJECT_DIR" -type d -exec setfacl -d -m u::rwx,g::rwx,g:curators:r-x,m::rwx,o::--- {} +
+   44  [[ -f /usr/sbin/tcpdump ]] || die 'tcpdump is not installed in /usr/sbin.'
+   45  chmod u-s /usr/sbin/tcpdump
+   46  setcap cap_net_raw,cap_net_admin=eip /usr/sbin/tcpdump
+   47  getcap /usr/sbin/tcpdump
+   48  install -m 0644 "$LAB_DIR/config/pwquality.conf" /etc/security/pwquality.conf
+   49  if grep -q '^PASS_MAX_DAYS[[:space:]]' /etc/login.defs; then     sed -i 's/^PASS_MAX_DAYS[[:space:]].*/PASS_MAX_DAYS 90/' /etc/login.defs; else     printf '\nPASS_MAX_DAYS 90\n' >> /etc/login.defs; fi
+   50  for lab_user in root user1 user2 user3 curator1 curator2; do     chage -M 90 "$lab_user"; done
+   51  for lab_pam in /etc/pam.d/system-auth /etc/pam.d/password-auth; do     grep -Eq '^[[:space:]]*password.*pam_pwquality\.so' "$lab_pam"         || die "pam_pwquality is not active in $lab_pam; select an appropriate authselect profile."; done
+   52  install -m 0644 "$LAB_DIR/config/mephi-console-access.conf" /etc/security/mephi-console-access.conf
+   53  LAB_PAM_RULE='account required pam_access.so accessfile=/etc/security/mephi-console-access.conf'
+   54  if ! grep -Fxq "$LAB_PAM_RULE" /etc/pam.d/login; then     LAB_PAM_TEMP=$(mktemp);     awk -v rule="$LAB_PAM_RULE" 'NR == 1 {print; print rule; next} {print}' /etc/pam.d/login > "$LAB_PAM_TEMP";     cat "$LAB_PAM_TEMP" > /etc/pam.d/login;     rm -f "$LAB_PAM_TEMP"; fi
+   55  restorecon /etc/pam.d/login /etc/security/mephi-console-access.conf
+   56  sed -i 's/^SELINUX=.*/SELINUX=enforcing/' /etc/selinux/config
+   57  [[ $(getenforce) != Disabled ]] || die 'SELinux is disabled. Re-enable it and relabel the system before continuing.'
+   58  setenforce 1
+   59  if semanage fcontext -l -C | grep -Fq '/mephi-web(/.*)?'; then     semanage fcontext -m -t httpd_sys_content_t '/mephi-web(/.*)?'; else     semanage fcontext -a -t httpd_sys_content_t '/mephi-web(/.*)?'; fi
+   60  printf 'Hello from Student: %s\n' "$STUDENT_ID" > "$WEB_ROOT/index.html"
+   61  chmod 0755 "$WEB_ROOT"
+   62  chmod 0644 "$WEB_ROOT/index.html"
+   63  restorecon -RFv "$WEB_ROOT"
+   64  if [[ ! -f /root/mephi-session-originals/etc/nginx/nginx.conf ]]; then     install -D -m 0600 /etc/nginx/nginx.conf /root/mephi-session-originals/etc/nginx/nginx.conf; fi
+   65  install -m 0644 "$LAB_DIR/config/nginx.conf" /etc/nginx/nginx.conf
+   66  install -d -m 0755 /etc/systemd/system/nginx.service.d
+   67  install -m 0644 "$LAB_DIR/config/nginx-mephi-web.conf" /etc/systemd/system/nginx.service.d/mephi-web.conf
+   68  restorecon -RF /etc/nginx /etc/systemd/system/nginx.service.d
+   69  nginx -t
+   70  systemctl daemon-reload
+   71  systemctl enable --now firewalld
+   72  firewall-cmd --permanent --add-service=http
+   73  firewall-cmd --reload
+   74  systemctl enable --now nginx
+   75  systemctl restart nginx
+   76  curl --fail --silent --show-error http://localhost/
+   77  cat /proc/sys/kernel/random/boot_id > /root/mephi-session-before-reboot.id
+   78  printf '\nSet passwords for user1, user2, user3, curator1 and curator2 with passwd.\n'
+   79  printf 'Then run 02-check.sh, reboot, and run it again.\n'
+   80  trap 'history -w "$HISTFILE"' EXIT
+   81  install -d -m 0700 /root/mephi-session-originals
+   82  for lab_file in /etc/fstab /etc/login.defs /etc/pam.d/login /etc/security/pwquality.conf /etc/nginx/nginx.conf; do     if [[ -f $lab_file && ! -e /root/mephi-session-originals${lab_file} ]]; then         install -D -m 0600 "$lab_file" "/root/mephi-session-originals${lab_file}";     fi; done
+   83  hostnamectl set-hostname "$HOSTNAME_FQDN"
+   84  systemctl set-default multi-user.target
+   85  systemctl enable --now NetworkManager
+   86  LAB_IFACE=$(ip -4 route show default | awk 'NR == 1 {print $5}')
+   87  [[ -n $LAB_IFACE ]] || die 'No default IPv4 route.'
+   88  LAB_CONNECTION=$(nmcli -g GENERAL.CONNECTION device show "$LAB_IFACE")
+   89  [[ -n $LAB_CONNECTION && $LAB_CONNECTION != -- ]] || die 'No active NetworkManager connection.'
+   90  nmcli connection modify "$LAB_CONNECTION" connection.autoconnect yes ipv4.method auto     ipv4.addresses '' ipv4.gateway '' ipv4.dns '' ipv4.ignore-auto-dns no
+   91  nmcli connection up "$LAB_CONNECTION"
+   92  if ! ping -c 4 8.8.8.8; then     printf 'External ICMP did not receive replies; checking HTTPS connectivity.\n' >&2;     curl --fail --silent --show-error --head --connect-timeout 15 --max-time 30         https://redos.red-soft.ru/ > /root/mephi-network-https.out; fi
+   93  dnf upgrade -y
+   94  dnf install -y nginx libcap-ng-utils libcap libpcap acl parted     policycoreutils-python-utils dnf-plugins-core libpwquality sudo     python3 openssl firewalld
+   95  LAB_RPM_ARCH=$(rpm --eval '%{_arch}')
+   96  dnf download --arch="$LAB_RPM_ARCH" --destdir=/tmp tcpdump
+   97  mapfile -t LAB_RPMS < <(find /tmp -maxdepth 1 -type f -name "tcpdump-*.${LAB_RPM_ARCH}.rpm" -print)
+   98  [[ ${#LAB_RPMS[@]} -eq 1 ]] || die 'Expected exactly one tcpdump RPM in /tmp.'
+   99  rpm -Uvh --replacepkgs "${LAB_RPMS[0]}"
+  100  case "$DATA_DISK" in     *[0-9]) LAB_PARTITION=${DATA_DISK}p1 ;;     *) LAB_PARTITION=${DATA_DISK}1 ;; esac
+  101  LAB_EXISTING_WEB=$(blkid -L "$WEB_LABEL" 2>/dev/null || true)
+  102  [[ -z $LAB_EXISTING_WEB || $(readlink -f "$LAB_EXISTING_WEB") == "$LAB_PARTITION" ]]     || die 'MEPHI_WEB is already assigned to another filesystem.'
+  103  LAB_PARTS=$(lsblk -nr -o TYPE "$DATA_DISK" | grep -c '^part$' || true)
+  104  if [[ $LAB_PARTS -eq 0 ]]; then     [[ -z $(wipefs -n --noheadings "$DATA_DISK") ]] || die 'The data disk has existing signatures.';     parted -s "$DATA_DISK" mklabel gpt;     parted -s "$DATA_DISK" mkpart primary ext4 1MiB 100%;     partprobe "$DATA_DISK";     udevadm settle;     mkfs.ext4 -L "$WEB_LABEL" "$LAB_PARTITION"; else     [[ $LAB_PARTS -eq 1 ]] || die 'The data disk already has multiple partitions.';     [[ $(blkid -s TYPE -o value "$LAB_PARTITION") == ext4 ]] || die 'An existing partition is not ext4.';     [[ $(blkid -s LABEL -o value "$LAB_PARTITION") == "$WEB_LABEL" ]] || die 'An existing partition has another label.'; fi
+  105  install -d -m 0755 "$WEB_ROOT"
+  106  if grep -Eq '^[^#].*[[:space:]]/mephi-web[[:space:]]' /etc/fstab; then     grep -Eq '^LABEL=MEPHI_WEB[[:space:]]+/mephi-web[[:space:]]+ext4[[:space:]]' /etc/fstab         || die 'An incompatible /mephi-web entry already exists in fstab.'; else     printf 'LABEL=%s %s ext4 defaults 0 2\n' "$WEB_LABEL" "$WEB_ROOT" >> /etc/fstab; fi
+  107  systemctl daemon-reload
+  108  mountpoint -q "$WEB_ROOT" || mount "$WEB_ROOT"
+  109  blkid -s UUID -o value "$LAB_PARTITION" > /root/mephi-session-web.uuid
+  110  ensure_group() {     local lab_group=$1 lab_gid=$2;     if getent group "$lab_group" >/dev/null; then         [[ $(getent group "$lab_group" | cut -d: -f3) == "$lab_gid" ]] || die "Group $lab_group has another GID.";     else         ! getent group "$lab_gid" >/dev/null || die "GID $lab_gid is already in use.";         groupadd -g "$lab_gid" "$lab_group";     fi; }
+  111  ensure_group developers 5500
+  112  ensure_group curators 4444
+  113  for lab_n in 1 2 3; do     lab_user=user${lab_n};     lab_uid=$((5500 + lab_n));     if id "$lab_user" >/dev/null 2>&1; then         [[ $(id -u "$lab_user") == "$lab_uid" ]] || die "$lab_user has another UID.";         usermod -aG developers "$lab_user";     else         ! getent passwd "$lab_uid" >/dev/null || die "UID $lab_uid is already in use.";         useradd -m -u "$lab_uid" -g developers -s /bin/bash "$lab_user";     fi; done
+  114  for lab_user in curator1 curator2; do     if ! id "$lab_user" >/dev/null 2>&1; then         useradd -m -s /bin/bash "$lab_user";     fi;     usermod -aG curators "$lab_user"; done
+  115  install -d -m 0755 /data
+  116  install -d -m 2770 -o root -g developers "$PROJECT_DIR"
+  117  setfacl -m u::rwx,g::rwx,g:curators:r-x,m::rwx,o::--- "$PROJECT_DIR"
+  118  setfacl -d -m u::rwx,g::rwx,g:curators:r-x,m::rwx,o::--- "$PROJECT_DIR"
+  119  chgrp -R developers "$PROJECT_DIR"
+  120  setfacl -R -m u::rwX,g::rwX,g:curators:r-X,m::rwX,o::--- "$PROJECT_DIR"
+  121  find "$PROJECT_DIR" -type d -exec chmod g+s {} +
+  122  find "$PROJECT_DIR" -type d -exec setfacl -d -m u::rwx,g::rwx,g:curators:r-x,m::rwx,o::--- {} +
+  123  [[ -f /usr/sbin/tcpdump ]] || die 'tcpdump is not installed in /usr/sbin.'
+  124  chmod u-s /usr/sbin/tcpdump
+  125  setcap cap_net_raw,cap_net_admin=eip /usr/sbin/tcpdump
+  126  getcap /usr/sbin/tcpdump
+  127  install -m 0644 "$LAB_DIR/config/pwquality.conf" /etc/security/pwquality.conf
+  128  if grep -q '^PASS_MAX_DAYS[[:space:]]' /etc/login.defs; then     sed -i 's/^PASS_MAX_DAYS[[:space:]].*/PASS_MAX_DAYS 90/' /etc/login.defs; else     printf '\nPASS_MAX_DAYS 90\n' >> /etc/login.defs; fi
+  129  for lab_user in root user1 user2 user3 curator1 curator2; do     chage -M 90 "$lab_user"; done
+  130  for lab_pam in /etc/pam.d/system-auth /etc/pam.d/password-auth; do     grep -Eq '^[[:space:]]*password.*pam_pwquality\.so' "$lab_pam"         || die "pam_pwquality is not active in $lab_pam; select an appropriate authselect profile."; done
+  131  install -m 0644 "$LAB_DIR/config/mephi-console-access.conf" /etc/security/mephi-console-access.conf
+  132  LAB_PAM_RULE='account required pam_access.so accessfile=/etc/security/mephi-console-access.conf'
+  133  if ! grep -Fxq "$LAB_PAM_RULE" /etc/pam.d/login; then     LAB_PAM_TEMP=$(mktemp);     awk -v rule="$LAB_PAM_RULE" 'NR == 1 {print; print rule; next} {print}' /etc/pam.d/login > "$LAB_PAM_TEMP";     cat "$LAB_PAM_TEMP" > /etc/pam.d/login;     rm -f "$LAB_PAM_TEMP"; fi
+  134  restorecon /etc/pam.d/login /etc/security/mephi-console-access.conf
+  135  sed -i 's/^SELINUX=.*/SELINUX=enforcing/' /etc/selinux/config
+  136  [[ $(getenforce) != Disabled ]] || die 'SELinux is disabled. Re-enable it and relabel the system before continuing.'
+  137  setenforce 1
+  138  if semanage fcontext -l -C | grep -Fq '/mephi-web(/.*)?'; then     semanage fcontext -m -t httpd_sys_content_t '/mephi-web(/.*)?'; else     semanage fcontext -a -t httpd_sys_content_t '/mephi-web(/.*)?'; fi
+  139  printf 'Hello from Student: %s\n' "$STUDENT_ID" > "$WEB_ROOT/index.html"
+  140  chmod 0755 "$WEB_ROOT"
+  141  chmod 0644 "$WEB_ROOT/index.html"
+  142  restorecon -RFv "$WEB_ROOT"
+  143  if [[ ! -f /root/mephi-session-originals/etc/nginx/nginx.conf ]]; then     install -D -m 0600 /etc/nginx/nginx.conf /root/mephi-session-originals/etc/nginx/nginx.conf; fi
+  144  install -m 0644 "$LAB_DIR/config/nginx.conf" /etc/nginx/nginx.conf
+  145  install -d -m 0755 /etc/systemd/system/nginx.service.d
+  146  install -m 0644 "$LAB_DIR/config/nginx-mephi-web.conf" /etc/systemd/system/nginx.service.d/mephi-web.conf
+  147  restorecon -RF /etc/nginx /etc/systemd/system/nginx.service.d
+  148  nginx -t
+  149  systemctl daemon-reload
+  150  systemctl enable --now firewalld
+  151  firewall-cmd --permanent --add-service=http
+  152  firewall-cmd --reload
+  153  systemctl enable --now nginx
+  154  systemctl restart nginx
+  155  curl --fail --silent --show-error http://localhost/
+  156  cat /proc/sys/kernel/random/boot_id > /root/mephi-session-before-reboot.id
+  157  printf '\nSet passwords for user1, user2, user3, curator1 and curator2 with passwd.\n'
+  158  printf 'Then run 02-check.sh, reboot, and run it again.\n'
+  159  LAB_TEST_DIR=
+  160  LAB_CAPTURE_PID=
+  161  cleanup() {     if [[ -n $LAB_CAPTURE_PID ]]; then         kill "$LAB_CAPTURE_PID" 2>/dev/null || true;     fi;     if [[ -n $LAB_TEST_DIR && $LAB_TEST_DIR == "$PROJECT_DIR"/.mephi-check-* ]]; then         rm -rf -- "$LAB_TEST_DIR";     fi;     history -w "$HISTFILE"; }
+  162  trap cleanup EXIT
+  163  [[ $(hostnamectl --static) == "$HOSTNAME_FQDN" ]]
+  164  [[ $(systemctl get-default) == multi-user.target ]]
+  165  [[ $(getenforce) == Enforcing ]]
+  166  [[ $(findmnt -nro FSTYPE --mountpoint "$WEB_ROOT") == ext4 ]]
+  167  [[ $(findmnt -nro UUID --mountpoint "$WEB_ROOT") == "$(cat /root/mephi-session-web.uuid)" ]]
+  168  grep -Eq '^LABEL=MEPHI_WEB[[:space:]]+/mephi-web[[:space:]]+ext4[[:space:]]' /etc/fstab
+  169  systemctl is-enabled nginx
+  170  systemctl is-active nginx
+  171  nginx -t
+  172  matchpathcon -V "$WEB_ROOT" "$WEB_ROOT/index.html"
+  173  [[ $(curl --fail --silent --show-error http://localhost/) == "Hello from Student: $STUDENT_ID" ]]
+  174  LAB_IFACE=$(ip -4 route show default | awk 'NR == 1 {print $5}')
+  175  LAB_CONNECTION=$(nmcli -g GENERAL.CONNECTION device show "$LAB_IFACE")
+  176  [[ $(nmcli -g ipv4.method connection show "$LAB_CONNECTION") == auto ]]
+  177  rpm -q nginx libcap-ng-utils tcpdump
+  178  for lab_n in 1 2 3; do     [[ $(id -u "user${lab_n}") == "$((5500 + lab_n))" ]]; done
+  179  [[ $(getent group curators | cut -d: -f3) == 4444 ]]
+  180  for lab_user in root user1 user2 user3 curator1 curator2; do     [[ $(getent shadow "$lab_user" | cut -d: -f5) == 90 ]]; done
+  181  LAB_TEST_DIR=$PROJECT_DIR/.mephi-check-$(date +%s)-$$
+  182  {     runuser -u user1 -- mkdir -- "$LAB_TEST_DIR";     for lab_writer in user1 user2 user3; do         runuser -u "$lab_writer" -- sh -c 'umask 077; printf "%s\n" "$USER" > "$1"' sh "$LAB_TEST_DIR/$lab_writer.txt";     done;     for lab_reader in user1 user2 user3; do         for lab_writer in user1 user2 user3; do             runuser -u "$lab_reader" -- sh -c 'cat "$1" >/dev/null; printf "write-test\n" >> "$1"' sh "$LAB_TEST_DIR/$lab_writer.txt";             printf 'PASS: %s can read and write %s.txt\n' "$lab_reader" "$lab_writer";         done;     done;     runuser -u user2 -- mkdir -- "$LAB_TEST_DIR/subdir";     runuser -u user3 -- sh -c 'printf "nested-file\n" > "$1"' sh "$LAB_TEST_DIR/subdir/nested.txt";     for lab_curator in curator1 curator2; do         for lab_path in "$LAB_TEST_DIR"/*.txt "$LAB_TEST_DIR/subdir/nested.txt"; do             runuser -u "$lab_curator" -- cat "$lab_path" >/dev/null;             if runuser -u "$lab_curator" -- sh -c 'printf "forbidden\n" >> "$1"' sh "$lab_path" 2>/dev/null; then                 printf 'FAIL: %s can modify %s\n' "$lab_curator" "$lab_path" >&2;                 exit 1;             fi;         done;         printf 'PASS: %s can read all test files and cannot modify them\n' "$lab_curator";     done;     if runuser -u nobody -- cat "$LAB_TEST_DIR/user1.txt" >/dev/null 2>&1; then         printf 'FAIL: nobody can read the project\n' >&2;         exit 1;     fi;     printf 'PASS: project files are unreadable by the nobody account\n';     getfacl -p "$PROJECT_DIR" "$LAB_TEST_DIR/user1.txt" "$LAB_TEST_DIR/subdir/nested.txt"; } > "$LAB_RESULTS/acl-check.out" 2>&1
+  183  [[ ! -u /usr/sbin/tcpdump ]]
+  184  LAB_CAPS=$(getcap /usr/sbin/tcpdump)
+  185  [[ $LAB_CAPS == *cap_net_raw* && $LAB_CAPS == *cap_net_admin* ]]
+  186  runuser -u user1 -- id > "$LAB_RESULTS/tcpdump-check.out"
+  187  runuser -u user1 -- timeout 15 /usr/sbin/tcpdump -i lo -nn -c 2 icmp >> "$LAB_RESULTS/tcpdump-check.out" 2>&1 &
+  188  LAB_CAPTURE_PID=$!
+  189  sleep 1
+  190  ping -c 2 127.0.0.1 >/dev/null
+  191  wait "$LAB_CAPTURE_PID"
+  192  LAB_CAPTURE_PID=
+  193  printf 'PASS: user1 captured loopback ICMP traffic\n' >> "$LAB_RESULTS/tcpdump-check.out"
+  194  python3 "$LAB_DIR/check-console-pam.py" > "$LAB_RESULTS/console-check.out"
+  195  command -v pwscore >/dev/null
+  196  command -v pwmake >/dev/null
+  197  LAB_TEST_PASSWORD=$(pwmake 128)
+  198  printf '%s\n' "$LAB_TEST_PASSWORD" | pwscore user1 > "$LAB_RESULTS/password-check.out" 2>&1
+  199  unset LAB_TEST_PASSWORD
+  200  printf 'PASS: generated strong test password accepted\n' >> "$LAB_RESULTS/password-check.out"
+  201  if printf 'short\n' | pwscore user1 >> "$LAB_RESULTS/password-check.out" 2>&1; then     printf 'FAIL: a short password was accepted\n' >&2;     exit 1; fi
+  202  printf 'PASS: short password rejected by libpwquality\n' >> "$LAB_RESULTS/password-check.out"
+  203  for lab_user in user1 user2 user3 curator1 curator2; do     passwd -S "$lab_user" >> "$LAB_RESULTS/password-check.out";     [[ $(passwd -S "$lab_user" | awk '{print $2}') == PS || $(passwd -S "$lab_user" | awk '{print $2}') == P ]]; done
+  204  LAB_BOOT_ID=$(cat /proc/sys/kernel/random/boot_id)
+  205  if [[ $LAB_BOOT_ID != "$(cat /root/mephi-session-before-reboot.id)" ]]; then     printf 'PASS: settings checked after reboot; boot_id=%s\n' "$LAB_BOOT_ID" > "$LAB_RESULTS/reboot-check.out"; else     printf 'Reboot persistence is not checked yet. Run this script again after reboot.\n' > "$LAB_RESULTS/reboot-check.out"; fi
+  206  printf '%s\n' "$LAB_BOOT_ID" > "$LAB_RESULTS/boot_id"
+  207  printf 'Configuration checks passed. Details: %s\n' "$LAB_RESULTS"
+  208  LAB_TEST_DIR=
+  209  LAB_CAPTURE_PID=
+  210  cleanup() {     if [[ -n $LAB_CAPTURE_PID ]]; then         kill "$LAB_CAPTURE_PID" 2>/dev/null || true;     fi;     if [[ -n $LAB_TEST_DIR && $LAB_TEST_DIR == "$PROJECT_DIR"/.mephi-check-* ]]; then         rm -rf -- "$LAB_TEST_DIR";     fi;     history -w "$HISTFILE"; }
+  211  trap cleanup EXIT
+  212  [[ $(hostnamectl --static) == "$HOSTNAME_FQDN" ]]
+  213  [[ $(systemctl get-default) == multi-user.target ]]
+  214  [[ $(getenforce) == Enforcing ]]
+  215  [[ $(findmnt -nro FSTYPE --mountpoint "$WEB_ROOT") == ext4 ]]
+  216  [[ $(findmnt -nro UUID --mountpoint "$WEB_ROOT") == "$(cat /root/mephi-session-web.uuid)" ]]
+  217  grep -Eq '^LABEL=MEPHI_WEB[[:space:]]+/mephi-web[[:space:]]+ext4[[:space:]]' /etc/fstab
+  218  systemctl is-enabled nginx
+  219  systemctl is-active nginx
+  220  nginx -t
+  221  matchpathcon -V "$WEB_ROOT" "$WEB_ROOT/index.html"
+  222  [[ $(curl --fail --silent --show-error http://localhost/) == "Hello from Student: $STUDENT_ID" ]]
+  223  LAB_IFACE=$(ip -4 route show default | awk 'NR == 1 {print $5}')
+  224  LAB_CONNECTION=$(nmcli -g GENERAL.CONNECTION device show "$LAB_IFACE")
+  225  [[ $(nmcli -g ipv4.method connection show "$LAB_CONNECTION") == auto ]]
+  226  rpm -q nginx libcap-ng-utils tcpdump
+  227  for lab_n in 1 2 3; do     [[ $(id -u "user${lab_n}") == "$((5500 + lab_n))" ]]; done
+  228  [[ $(getent group curators | cut -d: -f3) == 4444 ]]
+  229  for lab_user in root user1 user2 user3 curator1 curator2; do     [[ $(getent shadow "$lab_user" | cut -d: -f5) == 90 ]]; done
+  230  LAB_TEST_DIR=$PROJECT_DIR/.mephi-check-$(date +%s)-$$
+  231  {     runuser -u user1 -- mkdir -- "$LAB_TEST_DIR";     for lab_writer in user1 user2 user3; do         runuser -u "$lab_writer" -- sh -c 'umask 077; printf "%s\n" "$USER" > "$1"' sh "$LAB_TEST_DIR/$lab_writer.txt";     done;     for lab_reader in user1 user2 user3; do         for lab_writer in user1 user2 user3; do             runuser -u "$lab_reader" -- sh -c 'cat "$1" >/dev/null; printf "write-test\n" >> "$1"' sh "$LAB_TEST_DIR/$lab_writer.txt";             printf 'PASS: %s can read and write %s.txt\n' "$lab_reader" "$lab_writer";         done;     done;     runuser -u user2 -- mkdir -- "$LAB_TEST_DIR/subdir";     runuser -u user3 -- sh -c 'printf "nested-file\n" > "$1"' sh "$LAB_TEST_DIR/subdir/nested.txt";     for lab_curator in curator1 curator2; do         for lab_path in "$LAB_TEST_DIR"/*.txt "$LAB_TEST_DIR/subdir/nested.txt"; do             runuser -u "$lab_curator" -- cat "$lab_path" >/dev/null;             if runuser -u "$lab_curator" -- sh -c 'printf "forbidden\n" >> "$1"' sh "$lab_path" 2>/dev/null; then                 printf 'FAIL: %s can modify %s\n' "$lab_curator" "$lab_path" >&2;                 exit 1;             fi;         done;         printf 'PASS: %s can read all test files and cannot modify them\n' "$lab_curator";     done;     if runuser -u nobody -- cat "$LAB_TEST_DIR/user1.txt" >/dev/null 2>&1; then         printf 'FAIL: nobody can read the project\n' >&2;         exit 1;     fi;     printf 'PASS: project files are unreadable by the nobody account\n';     getfacl -p "$PROJECT_DIR" "$LAB_TEST_DIR/user1.txt" "$LAB_TEST_DIR/subdir/nested.txt"; } > "$LAB_RESULTS/acl-check.out" 2>&1
+  232  [[ ! -u /usr/sbin/tcpdump ]]
+  233  LAB_CAPS=$(getcap /usr/sbin/tcpdump)
+  234  [[ $LAB_CAPS == *cap_net_raw* && $LAB_CAPS == *cap_net_admin* ]]
+  235  runuser -u user1 -- id > "$LAB_RESULTS/tcpdump-check.out"
+  236  runuser -u user1 -- timeout 15 /usr/sbin/tcpdump -i lo -nn -c 2 icmp >> "$LAB_RESULTS/tcpdump-check.out" 2>&1 &
+  237  LAB_CAPTURE_PID=$!
+  238  sleep 1
+  239  ping -c 2 127.0.0.1 >/dev/null
+  240  wait "$LAB_CAPTURE_PID"
+  241  LAB_CAPTURE_PID=
+  242  printf 'PASS: user1 captured loopback ICMP traffic\n' >> "$LAB_RESULTS/tcpdump-check.out"
+  243  python3 "$LAB_DIR/check-console-pam.py" > "$LAB_RESULTS/console-check.out"
+  244  command -v pwscore >/dev/null
+  245  command -v pwmake >/dev/null
+  246  LAB_TEST_PASSWORD=$(pwmake 128)
+  247  printf '%s\n' "$LAB_TEST_PASSWORD" | pwscore user1 > "$LAB_RESULTS/password-check.out" 2>&1
+  248  unset LAB_TEST_PASSWORD
+  249  printf 'PASS: generated strong test password accepted\n' >> "$LAB_RESULTS/password-check.out"
+  250  if printf 'short\n' | pwscore user1 >> "$LAB_RESULTS/password-check.out" 2>&1; then     printf 'FAIL: a short password was accepted\n' >&2;     exit 1; fi
+  251  printf 'PASS: short password rejected by libpwquality\n' >> "$LAB_RESULTS/password-check.out"
+  252  for lab_user in user1 user2 user3 curator1 curator2; do     passwd -S "$lab_user" >> "$LAB_RESULTS/password-check.out";     [[ $(passwd -S "$lab_user" | awk '{print $2}') == PS || $(passwd -S "$lab_user" | awk '{print $2}') == P ]]; done
+  253  LAB_BOOT_ID=$(cat /proc/sys/kernel/random/boot_id)
+  254  if [[ $LAB_BOOT_ID != "$(cat /root/mephi-session-before-reboot.id)" ]]; then     printf 'PASS: settings checked after reboot; boot_id=%s\n' "$LAB_BOOT_ID" > "$LAB_RESULTS/reboot-check.out"; else     printf 'Reboot persistence is not checked yet. Run this script again after reboot.\n' > "$LAB_RESULTS/reboot-check.out"; fi
+  255  printf '%s\n' "$LAB_BOOT_ID" > "$LAB_RESULTS/boot_id"
+  256  printf 'Configuration checks passed. Details: %s\n' "$LAB_RESULTS"

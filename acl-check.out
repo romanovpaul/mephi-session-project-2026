@@ -1,0 +1,45 @@
+PASS: user1 can read and write user1.txt
+PASS: user1 can read and write user2.txt
+PASS: user1 can read and write user3.txt
+PASS: user2 can read and write user1.txt
+PASS: user2 can read and write user2.txt
+PASS: user2 can read and write user3.txt
+PASS: user3 can read and write user1.txt
+PASS: user3 can read and write user2.txt
+PASS: user3 can read and write user3.txt
+PASS: curator1 can read all test files and cannot modify them
+PASS: curator2 can read all test files and cannot modify them
+PASS: project files are unreadable by the nobody account
+# file: /data/mephi-2026
+# owner: root
+# group: developers
+# flags: -s-
+user::rwx
+group::rwx
+group:curators:r-x
+mask::rwx
+other::---
+default:user::rwx
+default:group::rwx
+default:group:curators:r-x
+default:mask::rwx
+default:other::---
+
+# file: /data/mephi-2026/.mephi-check-1796066686-933/user1.txt
+# owner: user1
+# group: developers
+user::rw-
+group::rwx	#effective:rw-
+group:curators:r-x	#effective:r--
+mask::rw-
+other::---
+
+# file: /data/mephi-2026/.mephi-check-1796066686-933/subdir/nested.txt
+# owner: user3
+# group: developers
+user::rw-
+group::rwx	#effective:rw-
+group:curators:r-x	#effective:r--
+mask::rw-
+other::---
+

@@ -1,0 +1,10 @@
+NAME    SIZE TYPE FSTYPE LABEL     MOUNTPOINTS
+sr0    1024M rom                   
+zram0   1.9G disk                  [SWAP]
+vda      30G disk                  
+├─vda1    1M part                  
+├─vda2    1G part ext4             /boot
+├─vda3    1G part swap             [SWAP]
+└─vda4   28G part ext4             /
+vdb       2G disk                  
+└─vdb1    2G part ext4   MEPHI_WEB /mephi-web
