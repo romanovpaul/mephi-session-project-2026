@@ -1,7 +1,9 @@
-After reboot:
+After update and reboot:
 mephi-2026.domain.local
+6.12.121-1.red80.aarch64
 Enforcing
 TARGET     SOURCE    FSTYPE OPTIONS
 /mephi-web /dev/sdb1 ext4   rw,relatime,seclabel
 active
 Hello from Student: M265281
+/usr/sbin/tcpdump cap_net_admin,cap_net_raw=eip
