@@ -1,4 +1,5 @@
-# file: /data/mephi-2026
+getfacl: Removing leading '/' from absolute path names
+# file: data/mephi-2026
 # owner: root
 # group: developers
 # flags: -s-

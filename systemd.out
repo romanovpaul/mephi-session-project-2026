@@ -1,9 +1,17 @@
-multi-user.target
-enabled
-enabled
 enabled
 active
-active
-active
-  UNIT LOAD ACTIVE SUB DESCRIPTION
-0 loaded units listed.
+● nginx.service - The nginx HTTP and reverse proxy server
+     Loaded: loaded (/usr/lib/systemd/system/nginx.service; enabled; preset: disabled)
+    Drop-In: /usr/lib/systemd/system/service.d
+             └─10-timeout-abort.conf
+     Active: active (running) since Sun 2026-12-27 23:59:08 MSK; 2min 11s ago
+    Process: 569 ExecStartPre=/usr/bin/rm -f /run/nginx.pid (code=exited, status=0/SUCCESS)
+    Process: 599 ExecStartPre=/usr/sbin/nginx -t (code=exited, status=0/SUCCESS)
+    Process: 600 ExecStart=/usr/sbin/nginx (code=exited, status=0/SUCCESS)
+   Main PID: 601 (nginx)
+      Tasks: 5 (limit: 4624)
+     Memory: 9.5M
+        CPU: 26ms
+     CGroup: /system.slice/nginx.service
+             ├─601 "nginx: master process /usr/sbin/nginx"
+             ├─602 "nginx: worker process"

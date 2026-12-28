@@ -1,1 +1,7 @@
-PASS: settings checked after reboot; boot_id=4720ed50-af01-482e-bcdd-97fb19d8ade2
+After reboot:
+mephi-2026.domain.local
+Enforcing
+TARGET     SOURCE    FSTYPE OPTIONS
+/mephi-web /dev/sdb1 ext4   rw,relatime,seclabel
+active
+Hello from Student: M265281

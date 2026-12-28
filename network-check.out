@@ -1,0 +1,3 @@
+DNS and HTTPS check:
+213.180.204.183 STREAM mirror.yandex.ru
+HTTP/1.1 200 OK

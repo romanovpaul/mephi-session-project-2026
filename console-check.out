@@ -1,6 +1,2 @@
-root: PAM login/account result=0, Success; expected=0; PASS
-user1: PAM login/account result=0, Success; expected=0; PASS
-user2: PAM login/account result=0, Success; expected=0; PASS
-user3: PAM login/account result=0, Success; expected=0; PASS
-curator1: PAM login/account result=6, Permission denied; expected=6; PASS
-curator2: PAM login/account result=6, Permission denied; expected=6; PASS
+curator1 b'\r\nPermission denied\r\n'
+user1 b'Last login: Mon Dec 28 00:00:34 on pts/1\r\n'

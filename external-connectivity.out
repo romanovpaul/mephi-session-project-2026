@@ -1,14 +1,8 @@
-HTTP/1.1 200 OK
-Server: nginx
-Date: Mon, 30 Nov 2026 19:25:55 GMT
-Content-Type: text/html; charset=UTF-8
-Content-Length: 131186
-Connection: keep-alive
-Set-Cookie: [REDACTED]
-X-Powered-CMS: Bitrix Site Manager (1c2010630f3f00b8feef0e7c97356bbd)
-Set-Cookie: [REDACTED]
-Expires: Thu, 19 Nov 1981 08:52:00 GMT
-Cache-Control: no-store, no-cache, must-revalidate
-Pragma: no-cache
-Vary: Accept-Encoding
+ICMP check:
+PING 8.8.8.8 (8.8.8.8) 56(84) bytes of data.
 
+--- 8.8.8.8 ping statistics ---
+4 packets transmitted, 0 received, 100% packet loss, time 3065ms
+
+HTTPS connectivity:
+HTTP/1.1 200 OK

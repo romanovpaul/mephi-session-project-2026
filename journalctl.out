@@ -1,4 +1,19 @@
-Nov 30 22:24:36 mephi-2026.domain.local systemd[1]: Starting nginx.service - The nginx HTTP and reverse proxy server...
-Nov 30 22:24:38 mephi-2026.domain.local nginx[728]: nginx: the configuration file /etc/nginx/nginx.conf syntax is ok
-Nov 30 22:24:38 mephi-2026.domain.local nginx[728]: nginx: configuration file /etc/nginx/nginx.conf test is successful
-Nov 30 22:24:38 mephi-2026.domain.local systemd[1]: Started nginx.service - The nginx HTTP and reverse proxy server.
+Dec 27 23:57:41 mephi-2026.domain.local systemd[1]: Starting nginx.service - The nginx HTTP and reverse proxy server...
+Dec 27 23:57:41 mephi-2026.domain.local nginx[16333]: nginx: [warn] conflicting server name "_" on 0.0.0.0:80, ignored
+Dec 27 23:57:41 mephi-2026.domain.local nginx[16333]: nginx: the configuration file /etc/nginx/nginx.conf syntax is ok
+Dec 27 23:57:41 mephi-2026.domain.local nginx[16333]: nginx: configuration file /etc/nginx/nginx.conf test is successful
+Dec 27 23:57:41 mephi-2026.domain.local nginx[16334]: nginx: [warn] conflicting server name "_" on 0.0.0.0:80, ignored
+Dec 27 23:57:41 mephi-2026.domain.local systemd[1]: Started nginx.service - The nginx HTTP and reverse proxy server.
+Dec 27 23:57:41 mephi-2026.domain.local systemd[1]: Reloading nginx.service - The nginx HTTP and reverse proxy server...
+Dec 27 23:57:41 mephi-2026.domain.local nginx[16341]: nginx: [warn] conflicting server name "_" on 0.0.0.0:80, ignored
+Dec 27 23:57:41 mephi-2026.domain.local systemd[1]: Reloaded nginx.service - The nginx HTTP and reverse proxy server.
+Dec 27 23:58:38 mephi-2026.domain.local systemd[1]: Stopping nginx.service - The nginx HTTP and reverse proxy server...
+Dec 27 23:58:38 mephi-2026.domain.local systemd[1]: nginx.service: Deactivated successfully.
+Dec 27 23:58:38 mephi-2026.domain.local systemd[1]: Stopped nginx.service - The nginx HTTP and reverse proxy server.
+-- Boot debbd74a9821483487716e221cb38e8e --
+Dec 27 23:59:08 mephi-2026.domain.local systemd[1]: Starting nginx.service - The nginx HTTP and reverse proxy server...
+Dec 27 23:59:08 mephi-2026.domain.local nginx[599]: nginx: [warn] conflicting server name "_" on 0.0.0.0:80, ignored
+Dec 27 23:59:08 mephi-2026.domain.local nginx[599]: nginx: the configuration file /etc/nginx/nginx.conf syntax is ok
+Dec 27 23:59:08 mephi-2026.domain.local nginx[599]: nginx: configuration file /etc/nginx/nginx.conf test is successful
+Dec 27 23:59:08 mephi-2026.domain.local nginx[600]: nginx: [warn] conflicting server name "_" on 0.0.0.0:80, ignored
+Dec 27 23:59:08 mephi-2026.domain.local systemd[1]: Started nginx.service - The nginx HTTP and reverse proxy server.

@@ -1,7 +1,7 @@
 
 #
 # /etc/fstab
-# Created by anaconda on Mon Nov 30 18:48:40 2026
+# Created by anaconda on Sun Dec 27 20:48:54 2026
 #
 # Accessible filesystems, by reference, are maintained under '/dev/disk/'.
 # See man pages fstab(5), findfs(8), mount(8) and/or blkid(8) for more info.
@@ -9,7 +9,8 @@
 # After editing this file, run 'systemctl daemon-reload' to update systemd
 # units generated from this file.
 #
-UUID=3d55b24e-af6d-4d93-8736-23a501c4d8ea /                       ext4    defaults        1 1
-UUID=117fa5d7-9027-42ad-a92c-79a3a8d9331e /boot                   ext4    defaults        1 2
-UUID=7741fd48-5709-456e-a743-9f2a34526a6f none                    swap    defaults        0 0
+UUID=76454fe2-bab3-4f27-8301-c10059e140bd /                       ext4    defaults        1 1
+UUID=a9780eb3-6128-4e32-8752-4c6aeef95e90 /boot                   ext4    defaults        1 2
+UUID=9B4E-285C          /boot/efi               vfat    umask=0077,shortname=winnt 0 2
+UUID=f54bbfc7-561a-4a9f-b270-c0c46f8e4090 none                    swap    defaults        0 0
 LABEL=MEPHI_WEB /mephi-web ext4 defaults 0 2

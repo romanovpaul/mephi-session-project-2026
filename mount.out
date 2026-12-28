@@ -1,2 +1,2 @@
 TARGET     SOURCE    FSTYPE OPTIONS
-/mephi-web /dev/vdb1 ext4   rw,relatime,seclabel
+/mephi-web /dev/sdb1 ext4   rw,relatime,seclabel
